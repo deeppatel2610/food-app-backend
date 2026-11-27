@@ -12,6 +12,9 @@ const apiRateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) =>
+    req.path === "/" ||
+    req.path === "/api" ||
+    req.path === "/api/" ||
     req.path.startsWith("/uploads") ||
     req.path.startsWith("/api-docs") ||
     req.path === "/health" ||

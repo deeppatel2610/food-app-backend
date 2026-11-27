@@ -345,8 +345,17 @@ async function runTests() {
     assert.ok(res.data.message.includes("not found"));
   });
 
-  // 13. Express Integration: Health endpoint & Swagger OpenAPI paths preserved
-  await test("GET /api/health returns 200 and Swagger spec includes all modular feature paths", async () => {
+  // 13. Express Integration: Root '/' & Health endpoint & Swagger OpenAPI paths preserved
+  await test("GET / and GET /api/health return 200 and Swagger spec includes all modular feature paths", async () => {
+    const rootRes = await dispatchApp("GET", "/");
+    assert.strictEqual(rootRes.status, 200);
+    assert.strictEqual(rootRes.json.success, true);
+    assert.strictEqual(rootRes.json.data.status, "OK");
+
+    const apiRootRes = await dispatchApp("GET", "/api");
+    assert.strictEqual(apiRootRes.status, 200);
+    assert.strictEqual(apiRootRes.json.success, true);
+
     mockQueryHandler = async () => ({ rows: [{ "?column?": 1 }] });
 
     const healthRes = await dispatchApp("GET", "/api/health");
@@ -354,6 +363,7 @@ async function runTests() {
     assert.strictEqual(healthRes.json.status, "OK");
     assert.strictEqual(healthRes.json.database, "Connected");
 
+    assert.ok(swaggerSpec.paths["/"], "Swagger missing /");
     assert.ok(swaggerSpec.paths["/auth/register"], "Swagger missing /auth/register");
     assert.ok(swaggerSpec.paths["/user"], "Swagger missing /user");
     assert.ok(swaggerSpec.paths["/food/analyze"], "Swagger missing /food/analyze");
