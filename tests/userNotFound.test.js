@@ -356,6 +356,9 @@ async function runTests() {
     assert.strictEqual(apiRootRes.status, 200);
     assert.strictEqual(apiRootRes.json.success, true);
 
+    const faviconRes = await dispatchApp("GET", "/favicon.ico");
+    assert.strictEqual(faviconRes.status, 204);
+
     mockQueryHandler = async () => ({ rows: [{ "?column?": 1 }] });
 
     const healthRes = await dispatchApp("GET", "/api/health");

@@ -117,6 +117,12 @@ app.use("/uploads", (req, res) => {
   );
 });
 
+// Silence browser favicon 404s before rate limiter and 404 handler
+app.get("/favicon.ico", (req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=604800");
+  return res.status(204).end();
+});
+
 // Swagger UI Documentation Endpoint
 app.use(
   "/api-docs",

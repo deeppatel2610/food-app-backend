@@ -15,6 +15,7 @@ const apiRateLimiter = rateLimit({
     req.path === "/" ||
     req.path === "/api" ||
     req.path === "/api/" ||
+    req.path === "/favicon.ico" ||
     req.path.startsWith("/uploads") ||
     req.path.startsWith("/api-docs") ||
     req.path === "/health" ||
