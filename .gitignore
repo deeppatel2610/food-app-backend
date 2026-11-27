@@ -95,8 +95,10 @@ dist
 .DS_Store
 Thumbs.db
 
-# Runtime Uploads
-uploads/
+# Runtime Uploads (ignore user uploads, keep bundled workout icons tracked for server deployment)
+uploads/*
+!uploads/icons/
+!uploads/icons/*.png
 
 # SSL certificates and private keys
 *.pem
