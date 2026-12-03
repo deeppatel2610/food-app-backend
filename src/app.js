@@ -46,6 +46,7 @@ app.use(
       const isAllowed =
         allowedOrigins.includes(origin) ||
         allowedOrigins.includes("*") ||
+        (env.PUBLIC_URL && origin === env.PUBLIC_URL) ||
         (env.NODE_ENV !== "production" &&
           (origin.endsWith(".ngrok-free.app") ||
             origin.endsWith(".ngrok.io") ||

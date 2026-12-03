@@ -430,6 +430,121 @@ async function runTests() {
     assert.strictEqual(conflictStart.json.error.workoutTypeName, "Running");
   });
 
+  // 16. Production Safeguard: Ngrok skipped automatically when RENDER=true
+  await test("Ngrok tunnel is bypassed automatically on Render even if NODE_ENV=development", async () => {
+    const { startNgrokTunnel } = require("../src/core/utils/ngrok.helper");
+    const prevRender = process.env.RENDER;
+    const prevNodeEnv = process.env.NODE_ENV;
+    try {
+      process.env.RENDER = "true";
+      process.env.NODE_ENV = "development";
+      const result = await startNgrokTunnel(3000);
+      assert.strictEqual(result, null);
+    } finally {
+      if (prevRender === undefined) delete process.env.RENDER;
+      else process.env.RENDER = prevRender;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+    }
+  });
+
+  // 17. Email Dispatch: Brevo HTTP API over HTTPS (443) + fail-fast 503 in cloud production
+  await test("Brevo HTTP API sends OTP over HTTPS when BREVO_API_KEY is set and /register fails cleanly with 503 if email fails in prod", async () => {
+    const emailService = require("../src/core/utils/email.service");
+    const prevFetch = global.fetch;
+    const prevBrevoKey = process.env.BREVO_API_KEY;
+    const prevRender = process.env.RENDER;
+
+    let capturedUrl = null;
+    let capturedHeaders = null;
+    let capturedPayload = null;
+
+    try {
+      process.env.BREVO_API_KEY = "xkeysib-test-key";
+      process.env.RENDER = "true";
+
+      global.fetch = async (url, init) => {
+        capturedUrl = url;
+        capturedHeaders = init.headers;
+        capturedPayload = JSON.parse(init.body);
+        return {
+          ok: true,
+          status: 201,
+          text: async () => JSON.stringify({ messageId: "<mock-msg-id>" }),
+        };
+      };
+
+      const sent = await emailService.sendOtpEmail("deep@example.com", "123456", "Deep");
+      assert.strictEqual(sent, true);
+      assert.strictEqual(capturedUrl, "https://api.brevo.com/v3/smtp/email");
+      assert.strictEqual(capturedHeaders["api-key"], "xkeysib-test-key");
+      assert.strictEqual(capturedPayload.to[0].email, "deep@example.com");
+
+      // Test POST /api/auth/register on Render succeeds cleanly without leaking devOtp
+      mockQueryHandler = async (sql) => {
+        if (sql.includes("FROM users")) return { rows: [] };
+        return { rows: [{ id: 1, email: "deep@example.com" }] };
+      };
+
+      const okRes = await dispatchApp("POST", "/api/auth/register", {
+        body: {
+          first_name: "Deep",
+          last_name: "Patel",
+          username: "deeppatel",
+          email: "deep@example.com",
+          password: "password123",
+        },
+      });
+      assert.strictEqual(okRes.status, 200);
+      assert.strictEqual(okRes.json.success, true);
+      assert.strictEqual(okRes.json.data.devOtp, undefined);
+
+      // Simulate Brevo HTTP API error in Render production -> expects clean 503 (never hangs)
+      global.fetch = async () => ({
+        ok: false,
+        status: 401,
+        text: async () => JSON.stringify({ message: "Key not found" }),
+      });
+
+      const failRes = await dispatchApp("POST", "/api/auth/register", {
+        body: {
+          first_name: "Deep",
+          last_name: "Patel",
+          username: "deeppatel",
+          email: "deep@example.com",
+          password: "password123",
+        },
+      });
+      assert.strictEqual(failRes.status, 503);
+      assert.strictEqual(failRes.json.success, false);
+    } finally {
+      global.fetch = prevFetch;
+      if (prevBrevoKey === undefined) delete process.env.BREVO_API_KEY;
+      else process.env.BREVO_API_KEY = prevBrevoKey;
+      if (prevRender === undefined) delete process.env.RENDER;
+      else process.env.RENDER = prevRender;
+    }
+  });
+
+  // 18. DB SSL Config: Internal Render Postgres hostnames work cleanly even under NODE_ENV=production
+  await test("DB SSL uses false for Render internal dpg-* hostnames and rejectUnauthorized:false for external production DB", async () => {
+    const db = require("../src/core/config/db");
+    const env = require("../src/core/config/env");
+    const prevNodeEnv = env.NODE_ENV;
+    const prevDbHost = env.DB_HOST;
+    try {
+      env.NODE_ENV = "production";
+      env.DB_HOST = "dpg-dc4k6gjl550s739kvgc0-a";
+      assert.strictEqual(db.resolveDbSsl(), false);
+
+      env.DB_HOST = "dpg-dc4k6gjl550s739kvgc0-a.oregon-postgres.render.com";
+      assert.deepStrictEqual(db.resolveDbSsl(), { rejectUnauthorized: false });
+    } finally {
+      env.NODE_ENV = prevNodeEnv;
+      env.DB_HOST = prevDbHost;
+    }
+  });
+
   console.log("==========================================");
   console.log(`Results: ${passed}/${total} tests passed!`);
   console.log("==========================================");

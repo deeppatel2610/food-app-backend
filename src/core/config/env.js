@@ -1,6 +1,15 @@
 require("dotenv").config();
 
 const NODE_ENV = process.env.NODE_ENV || "development";
+const IS_CLOUD = Boolean(
+  process.env.RENDER === "true" ||
+    process.env.RENDER_EXTERNAL_URL ||
+    process.env.RAILWAY_ENVIRONMENT ||
+    process.env.FLY_APP_NAME ||
+    process.env.HEROKU_APP_NAME ||
+    process.env.VERCEL,
+);
+const IS_PRODUCTION = NODE_ENV === "production" || IS_CLOUD;
 const JWT = process.env.JWT;
 
 // Fail fast in production if JWT secret is not properly configured
@@ -13,8 +22,17 @@ if (
   );
 }
 
+const PUBLIC_URL = (
+  process.env.PUBLIC_URL ||
+  process.env.RENDER_EXTERNAL_URL ||
+  ""
+).replace(/\/+$/, "");
+
 module.exports = {
   NODE_ENV,
+  IS_CLOUD,
+  IS_PRODUCTION,
+  PUBLIC_URL,
   JWT,
   DB_USER: process.env.DB_USER,
   DB_HOST: process.env.DB_HOST,
@@ -25,6 +43,7 @@ module.exports = {
   HOST: process.env.IP || "[IP_ADDRESS]",
   GEMINI_API_KEY: process.env.GEMINI_API_KEY,
   ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || "http://localhost:3001",
+  BREVO_API_KEY: process.env.BREVO_API_KEY,
   SMTP_HOST: process.env.SMTP_HOST || "smtp-relay.brevo.com",
   SMTP_PORT: process.env.SMTP_PORT || 587,
   SMTP_USER: process.env.SMTP_USER,

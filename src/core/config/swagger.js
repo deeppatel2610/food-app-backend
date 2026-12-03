@@ -25,7 +25,9 @@ const options = {
         description: "Current Host Server (Relative)",
       },
       {
-        url: `http://${env.HOST}:${env.PORT}/api`,
+        url: env.PUBLIC_URL
+          ? `${env.PUBLIC_URL}/api`
+          : `http://${env.HOST}:${env.PORT}/api`,
         description: "Network Server (/api)",
       },
     ],

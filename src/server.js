@@ -19,8 +19,11 @@ app.listen(env.PORT, async () => {
   await createFoodAnalysisTable();
   await createWorkoutTables();
   initScheduledTasks();
-  console.log(`Server is running on ${env.HOST}:${env.PORT}`);
-  console.log(`http://${env.HOST}:${env.PORT}/api-docs`);
+  const publicDocsUrl = env.PUBLIC_URL
+    ? `${env.PUBLIC_URL}/api-docs`
+    : `http://${env.HOST}:${env.PORT}/api-docs`;
+  console.log(`Server is running on ${env.PUBLIC_URL || `${env.HOST}:${env.PORT}`}`);
+  console.log(publicDocsUrl);
 
   // Start ngrok tunnel (only runs in local development, skipped in production)
   await startNgrokTunnel(env.PORT);

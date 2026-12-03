@@ -35,6 +35,12 @@ const assertValidation = (validatorFn, payload) => {
   }
 };
 
+const isCloudProduction = () =>
+  env.IS_PRODUCTION ||
+  process.env.NODE_ENV === "production" ||
+  process.env.RENDER === "true" ||
+  Boolean(process.env.RENDER_EXTERNAL_URL);
+
 const getJwtSecretOrThrow = () => {
   const jwtSecret = env.JWT;
   if (!jwtSecret) {
@@ -128,9 +134,20 @@ const register = async (body) => {
     TOKEN_EXPIRY.OTP_MINUTES,
   );
 
-  await sendOtpEmail(cleanEmail, otpCode, first_name || cleanUsername || "User");
+  const emailSent = await sendOtpEmail(
+    cleanEmail,
+    otpCode,
+    first_name || cleanUsername || "User",
+  );
+  const isProd = isCloudProduction();
+  if (isProd && !emailSent) {
+    throw new ApiError(
+      HTTP_STATUS.SERVICE_UNAVAILABLE,
+      "Unable to send verification email right now. Please try again later.",
+    );
+  }
 
-  const isDev = process.env.NODE_ENV === "development";
+  const isDev = process.env.NODE_ENV === "development" && !isProd;
   return {
     email: cleanEmail,
     expiresInMinutes: TOKEN_EXPIRY.OTP_MINUTES,
@@ -239,13 +256,20 @@ const resendOtp = async (body) => {
     TOKEN_EXPIRY.OTP_MINUTES,
   );
 
-  await sendOtpEmail(
+  const emailSent = await sendOtpEmail(
     cleanEmail,
     newOtp,
     userData.first_name || userData.username || "User",
   );
+  const isProd = isCloudProduction();
+  if (isProd && !emailSent) {
+    throw new ApiError(
+      HTTP_STATUS.SERVICE_UNAVAILABLE,
+      "Unable to send verification email right now. Please try again later.",
+    );
+  }
 
-  const isDev = process.env.NODE_ENV === "development";
+  const isDev = process.env.NODE_ENV === "development" && !isProd;
   return {
     email: cleanEmail,
     expiresInMinutes: TOKEN_EXPIRY.OTP_MINUTES,
@@ -355,16 +379,27 @@ const forgotPassword = async (body) => {
     TOKEN_EXPIRY.PASSWORD_RESET_OTP_MINUTES,
   );
 
-  const resetLink = `http://${env.HOST || "localhost"}:${env.PORT || 3001}/api/auth/reset-password?token=${resetToken}&email=${encodeURIComponent(cleanEmail)}`;
+  const baseUrl =
+    env.PUBLIC_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    `http://${env.HOST || "localhost"}:${env.PORT || 3001}`;
+  const resetLink = `${baseUrl.replace(/\/+$/, "")}/api/auth/reset-password?token=${resetToken}&email=${encodeURIComponent(cleanEmail)}`;
 
-  await sendPasswordResetEmail(
+  const emailSent = await sendPasswordResetEmail(
     user.email,
     resetLink,
     user.first_name || user.username || "User",
     resetCode,
   );
+  const isProd = isCloudProduction();
+  if (isProd && !emailSent) {
+    throw new ApiError(
+      HTTP_STATUS.SERVICE_UNAVAILABLE,
+      "Unable to send password reset email right now. Please try again later.",
+    );
+  }
 
-  const isDev = env.NODE_ENV !== "production";
+  const isDev = env.NODE_ENV !== "production" && !isProd;
   return {
     email: cleanEmail,
     expiresInMinutes: TOKEN_EXPIRY.PASSWORD_RESET_OTP_MINUTES,

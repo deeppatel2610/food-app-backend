@@ -7,7 +7,17 @@ let listener = null;
  * Strictly bypassed in production environments.
  */
 async function startNgrokTunnel(port) {
-  if (env.NODE_ENV === "production") {
+  const isHostedEnv =
+    env.IS_PRODUCTION ||
+    process.env.NODE_ENV === "production" ||
+    process.env.RENDER === "true" ||
+    Boolean(process.env.RENDER_EXTERNAL_URL) ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT) ||
+    Boolean(process.env.FLY_APP_NAME) ||
+    Boolean(process.env.HEROKU_APP_NAME) ||
+    Boolean(process.env.VERCEL);
+
+  if (isHostedEnv) {
     return null;
   }
 

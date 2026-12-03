@@ -131,7 +131,11 @@ const requestUserProfileUpdate = async (userId, body) => {
     updateData.email &&
     updateData.email.toLowerCase() !== user.email?.toLowerCase()
   );
-  const isDev = process.env.NODE_ENV === "development";
+  const isProd =
+    process.env.NODE_ENV === "production" ||
+    process.env.RENDER === "true" ||
+    Boolean(process.env.RENDER_EXTERNAL_URL);
+  const isDev = process.env.NODE_ENV === "development" && !isProd;
 
   if (isEmailChange) {
     const oldEmail = user.email.toLowerCase().trim();
@@ -152,18 +156,25 @@ const requestUserProfileUpdate = async (userId, body) => {
       expiresInMinutes: TOKEN_EXPIRY.OTP_MINUTES,
     });
 
-    await sendOldEmailChangeOtpEmail(
+    const oldSent = await sendOldEmailChangeOtpEmail(
       oldEmail,
       oldEmailOtp,
       newEmail,
       user.first_name || user.username || "User",
     );
 
-    await sendNewEmailVerificationOtpEmail(
+    const newSent = await sendNewEmailVerificationOtpEmail(
       newEmail,
       newEmailOtp,
       updateData.first_name || user.first_name || user.username || "User",
     );
+
+    if (isProd && (!oldSent || !newSent)) {
+      throw new ApiError(
+        HTTP_STATUS.SERVICE_UNAVAILABLE,
+        "Unable to send verification email right now. Please try again later.",
+      );
+    }
 
     return {
       message:
@@ -194,11 +205,18 @@ const requestUserProfileUpdate = async (userId, body) => {
     expiresInMinutes: TOKEN_EXPIRY.OTP_MINUTES,
   });
 
-  await sendProfileUpdateOtpEmail(
+  const emailSent = await sendProfileUpdateOtpEmail(
     targetEmail,
     otpCode,
     updateData.first_name || user.first_name || user.username || "User",
   );
+
+  if (isProd && !emailSent) {
+    throw new ApiError(
+      HTTP_STATUS.SERVICE_UNAVAILABLE,
+      "Unable to send verification email right now. Please try again later.",
+    );
+  }
 
   return {
     message:

@@ -1,19 +1,50 @@
 const nodemailer = require("nodemailer");
 const env = require("../config/env");
 
+const SMTP_CONNECTION_TIMEOUT_MS = 6000;
+const SMTP_GREETING_TIMEOUT_MS = 6000;
+const SMTP_SOCKET_TIMEOUT_MS = 8000;
+const EMAIL_SEND_TIMEOUT_MS = 10000;
+
 /**
- * Creates and returns a Nodemailer SMTP transporter using Brevo SMTP credentials
+ * Returns a Brevo API v3 key when explicitly configured via BREVO_API_KEY
+ * or passed via SMTP_PASSWORD with an `xkeysib-` prefix.
+ */
+const getBrevoApiKey = () => {
+  const explicitKey = (
+    process.env.BREVO_API_KEY ||
+    env.BREVO_API_KEY ||
+    ""
+  ).trim();
+  if (explicitKey) return explicitKey;
+
+  const smtpPass = (
+    process.env.SMTP_PASSWORD ||
+    env.SMTP_PASSWORD ||
+    ""
+  ).trim();
+  if (smtpPass.startsWith("xkeysib-")) {
+    return smtpPass;
+  }
+  return null;
+};
+
+/**
+ * Creates and returns a Nodemailer SMTP transporter with short fail-fast timeouts
  */
 const getTransporter = () => {
-  const host = env.SMTP_HOST || "smtp-relay.brevo.com";
-  const port = parseInt(env.SMTP_PORT, 10) || 587;
-  const user = env.SMTP_USER;
-  const pass = env.SMTP_PASSWORD;
+  const host = process.env.SMTP_HOST || env.SMTP_HOST || "smtp-relay.brevo.com";
+  const port = parseInt(process.env.SMTP_PORT || env.SMTP_PORT, 10) || 587;
+  const user = process.env.SMTP_USER || env.SMTP_USER;
+  const pass = process.env.SMTP_PASSWORD || env.SMTP_PASSWORD;
 
   return nodemailer.createTransport({
     host,
     port,
     secure: port === 465, // false for 587 (STARTTLS)
+    connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+    greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+    socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
     auth: {
       user,
       pass,
@@ -22,12 +53,132 @@ const getTransporter = () => {
 };
 
 /**
- * Returns formatted sender string
+ * Sends transactional email over HTTPS (port 443) via Brevo REST API v3.
+ * Works reliably on cloud hosts (e.g., Render free tier) that block outbound SMTP ports 25/465/587.
  */
-const getFromAddress = () => {
-  const name = env.EMAIL_FROM_NAME || "Food App";
-  const email = env.EMAIL_FROM || "deeppatel100267@gmail.com";
-  return `"${name}" <${email}>`;
+const sendViaBrevoHttpApi = async ({
+  apiKey,
+  fromName,
+  fromEmail,
+  toEmail,
+  firstName,
+  subject,
+  textContent,
+  htmlContent,
+}) => {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), EMAIL_SEND_TIMEOUT_MS);
+
+  try {
+    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        "api-key": apiKey,
+      },
+      body: JSON.stringify({
+        sender: {
+          name: fromName,
+          email: fromEmail,
+        },
+        to: [
+          {
+            email: toEmail,
+            name: firstName || "User",
+          },
+        ],
+        subject,
+        htmlContent,
+        textContent,
+      }),
+      signal: controller.signal,
+    });
+
+    const rawText = await response.text();
+    let parsed = null;
+    try {
+      parsed = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      parsed = null;
+    }
+
+    if (!response.ok) {
+      const detail =
+        parsed?.message ||
+        parsed?.error ||
+        rawText ||
+        `HTTP ${response.status}`;
+      throw new Error(`Brevo API error (${response.status}): ${detail}`);
+    }
+
+    return {
+      messageId: parsed?.messageId || "brevo-api-accepted",
+      response: `HTTP ${response.status} Accepted`,
+    };
+  } catch (err) {
+    if (err.name === "AbortError") {
+      throw new Error("Brevo HTTP API request timed out");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+};
+
+/**
+ * Sends transactional email via Nodemailer SMTP guarded by an explicit wall-clock deadline
+ */
+const sendViaSmtp = async ({
+  from,
+  toEmail,
+  subject,
+  textContent,
+  htmlContent,
+}) => {
+  const transporter = getTransporter();
+  let timeoutId;
+
+  const timeoutPromise = new Promise((_, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new Error("SMTP Connection timeout"));
+    }, EMAIL_SEND_TIMEOUT_MS);
+  });
+
+  try {
+    const result = await Promise.race([
+      transporter.sendMail({
+        from,
+        to: toEmail,
+        subject,
+        text: textContent,
+        html: htmlContent,
+      }),
+      timeoutPromise,
+    ]);
+    return result;
+  } finally {
+    clearTimeout(timeoutId);
+    try {
+      transporter.close();
+    } catch {
+      // Ignore close cleanup errors
+    }
+  }
+};
+
+/**
+ * Returns sender identity parts and formatted address string
+ */
+const getSenderInfo = () => {
+  const name = process.env.EMAIL_FROM_NAME || env.EMAIL_FROM_NAME || "Food App";
+  const email =
+    process.env.EMAIL_FROM || env.EMAIL_FROM || "deeppatel100267@gmail.com";
+  return {
+    name,
+    email,
+    formatted: `"${name}" <${email}>`,
+  };
 };
 
 /**
@@ -61,15 +212,28 @@ const printEmailLog = ({
   console.log("-".repeat(70));
 
   if (error) {
+    const errMsg = error.message || String(error);
     console.log(` ❌ RESULT          : \x1b[31mFAILED\x1b[0m`);
-    console.log(` ⚠️ ERROR DETAILS   : ${error.message || error}`);
-    if ((error.message || "").includes("525 5.7.1") || (error.message || "").includes("Unauthorized IP address")) {
+    console.log(` ⚠️ ERROR DETAILS   : ${errMsg}`);
+    if (errMsg.includes("525 5.7.1") || errMsg.includes("Unauthorized IP address")) {
       console.log("-".repeat(70));
       console.log(` 💡 \x1b[33mBREVO IP AUTHORIZATION REQUIRED:\x1b[0m`);
       console.log(`    1. Open your Brevo dashboard at https://app.brevo.com`);
       console.log(`    2. Go to: Settings (top-right profile) -> Security -> Authorized IPs`);
       console.log(`    3. Click 'Deactivate' on 'Blocking unauthorized IP addresses' (or add your current IP)`);
       console.log(`    4. Or check your Brevo account email for an 'Authorize IP address' validation email`);
+    } else if (
+      errMsg.includes("Connection timeout") ||
+      errMsg.includes("ETIMEDOUT") ||
+      errMsg.includes("ECONNREFUSED") ||
+      errMsg.includes("ENETUNREACH")
+    ) {
+      console.log("-".repeat(70));
+      console.log(` 💡 \x1b[33mCLOUD SMTP PORT BLOCKED (USE BREVO HTTP API OVER HTTPS 443):\x1b[0m`);
+      console.log(`    1. Platforms like Render block outbound SMTP ports (25, 465, 587).`);
+      console.log(`    2. Create a Brevo API Key (xkeysib-...) in Brevo Dashboard -> SMTP & API -> API Keys.`);
+      console.log(`    3. Add BREVO_API_KEY=<your-xkeysib-key> in your Render Environment Variables.`);
+      console.log(`    4. Verify EMAIL_FROM is a verified Brevo sender (e.g. deeppatel100267@gmail.com).`);
     }
   } else {
     console.log(` ✅ RESULT          : \x1b[32mSUCCESS / DELIVERED\x1b[0m`);
@@ -90,22 +254,35 @@ const dispatchEmailWithLog = async ({
   textContent,
   htmlContent,
 }) => {
-  const from = getFromAddress();
-  const provider = `Brevo SMTP (${env.SMTP_HOST || "smtp-relay.brevo.com"})`;
+  const sender = getSenderInfo();
+  const brevoApiKey = getBrevoApiKey();
+  const provider = brevoApiKey
+    ? "Brevo HTTP API (api.brevo.com:443)"
+    : `Brevo SMTP (${process.env.SMTP_HOST || env.SMTP_HOST || "smtp-relay.brevo.com"})`;
 
   try {
-    const transporter = getTransporter();
-    const result = await transporter.sendMail({
-      from,
-      to: toEmail,
-      subject,
-      text: textContent,
-      html: htmlContent,
-    });
+    const result = brevoApiKey
+      ? await sendViaBrevoHttpApi({
+          apiKey: brevoApiKey,
+          fromName: sender.name,
+          fromEmail: sender.email,
+          toEmail,
+          firstName,
+          subject,
+          textContent,
+          htmlContent,
+        })
+      : await sendViaSmtp({
+          from: sender.formatted,
+          toEmail,
+          subject,
+          textContent,
+          htmlContent,
+        });
 
     printEmailLog({
       title,
-      from,
+      from: sender.formatted,
       toEmail,
       firstName,
       otpCode,
@@ -119,7 +296,7 @@ const dispatchEmailWithLog = async ({
   } catch (error) {
     printEmailLog({
       title,
-      from,
+      from: sender.formatted,
       toEmail,
       firstName,
       otpCode,
